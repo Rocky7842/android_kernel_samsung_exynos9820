@@ -3963,20 +3963,13 @@ SYSCALL_DEFINE4(mknodat, int, dfd, const char __user *, filename, umode_t, mode,
 	struct path path;
 	int error;
 	unsigned int lookup_flags = 0;
-	struct filename* fname;
-	int status;
-
-	fname = getname_safe(filename);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
 
 	error = may_mknod(mode);
 	if (error)
 		return error;
+
+	if (is_suspicious_user_path(filename))
+		return -ENOENT;
 retry:
 	dentry = user_path_create(dfd, filename, &path, lookup_flags);
 	if (IS_ERR(dentry))
@@ -4053,16 +4046,9 @@ SYSCALL_DEFINE3(mkdirat, int, dfd, const char __user *, pathname, umode_t, mode)
 	struct path path;
 	int error;
 	unsigned int lookup_flags = LOOKUP_DIRECTORY;
-	struct filename* fname;
-	int status;
 
-	fname = getname_safe(pathname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
+	if (is_suspicious_user_path(pathname))
 		return -ENOENT;
-	}
 
 retry:
 	dentry = user_path_create(dfd, pathname, &path, lookup_flags);
@@ -4147,16 +4133,9 @@ static long do_rmdir(int dfd, const char __user *pathname)
 	struct qstr last;
 	int type;
 	unsigned int lookup_flags = 0;
-	struct filename* fname;
-	int status;
 
-	fname = getname_safe(pathname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
+	if (is_suspicious_user_path(pathname))
 		return -ENOENT;
-	}
 retry:
 	name = filename_parentat(dfd, getname(pathname), lookup_flags,
 				&path, &last, &type);
@@ -4304,7 +4283,8 @@ retry:
 		return PTR_ERR(name);
 
 	if (suspicious_path(name)) {
-		return -ENOENT;
+		error = -ENOENT;
+		goto exit1;
 	}
 
 	error = -EISDIR;
@@ -4418,24 +4398,9 @@ SYSCALL_DEFINE3(symlinkat, const char __user *, oldname,
 	struct dentry *dentry;
 	struct path path;
 	unsigned int lookup_flags = 0;
-	struct filename* fname;
-	int status;
 
-	fname = getname_safe(oldname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
+	if (is_suspicious_user_path(oldname) || is_suspicious_user_path(newname))
 		return -ENOENT;
-	}
-
-	fname = getname_safe(newname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
 
 	from = getname(oldname);
 	if (IS_ERR(from))
@@ -4567,24 +4532,6 @@ SYSCALL_DEFINE5(linkat, int, olddfd, const char __user *, oldname,
 	struct inode *delegated_inode = NULL;
 	int how = 0;
 	int error;
-	struct filename* fname;
-	int status;
-
-	fname = getname_safe(oldname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
-
-	fname = getname_safe(newname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
 
 	if ((flags & ~(AT_SYMLINK_FOLLOW | AT_EMPTY_PATH)) != 0)
 		return -EINVAL;
@@ -4598,6 +4545,9 @@ SYSCALL_DEFINE5(linkat, int, olddfd, const char __user *, oldname,
 			return -ENOENT;
 		how = LOOKUP_EMPTY;
 	}
+
+	if (is_suspicious_user_path(oldname) || is_suspicious_user_path(newname))
+		return -ENOENT;
 
 	if (flags & AT_SYMLINK_FOLLOW)
 		how |= LOOKUP_FOLLOW;
@@ -4854,24 +4804,6 @@ SYSCALL_DEFINE5(renameat2, int, olddfd, const char __user *, oldname,
 	unsigned int lookup_flags = 0, target_flags = LOOKUP_RENAME_TARGET;
 	bool should_retry = false;
 	int error;
-	struct filename* fname;
-	int status;
-
-	fname = getname_safe(oldname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
-
-	fname = getname_safe(newname);
-	status = suspicious_path(fname);
-	putname_safe(fname);
-
-	if (status) {
-		return -ENOENT;
-	}
 
 	if (flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT))
 		return -EINVAL;
@@ -4886,6 +4818,9 @@ SYSCALL_DEFINE5(renameat2, int, olddfd, const char __user *, oldname,
 	if (flags & RENAME_EXCHANGE)
 		target_flags = 0;
 
+	if (is_suspicious_user_path(oldname) || is_suspicious_user_path(newname))
+		return -ENOENT;
+
 retry:
 	from = filename_parentat(olddfd, getname(oldname), lookup_flags,
 				&old_path, &old_last, &old_type);
@@ -4896,7 +4831,7 @@ retry:
 
 	if (suspicious_path(from)) {
 		error = -ENOENT;
-		goto exit;
+		goto exit1;
 	}
 
 	to = filename_parentat(newdfd, getname(newname), lookup_flags,
@@ -4908,7 +4843,7 @@ retry:
 
 	if (suspicious_path(to)) {
 		error = -ENOENT;
-		goto exit;
+		goto exit2;
 	}
 
 	error = -EXDEV;
