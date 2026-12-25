@@ -19,6 +19,7 @@
 #include <linux/interrupt.h>
 #include <linux/wait.h>
 #include <linux/kthread.h>
+#include <linux/workqueue.h>
 #include <linux/pm_qos.h>
 #include <linux/delay.h>
 #include <linux/seq_file.h>
@@ -1043,6 +1044,7 @@ struct decon_fsync {
 #endif
 
 #ifdef CONFIG_EXYNOS_COMMON_PANEL
+#define DECON_DOZE_IDLE_DELAY_MS	100
 struct decon_doze_hiber {
 	wait_queue_head_t doze_suspend_wait, doze_wake_wait;
 	ktime_t timestamp, doze_suspend_timestamp, doze_wake_timestamp;
@@ -1050,9 +1052,11 @@ struct decon_doze_hiber {
 	struct task_struct *doze_suspend_thread, *doze_wake_thread;
 	struct kthread_worker worker;
 	struct kthread_work doze_suspend_work, doze_wake_work;
+	struct delayed_work idle_work;
 	atomic_t trig_cnt;
 	atomic_t block_cnt;
 	bool enabled;
+	bool auto_suspend;
 };
 #endif
 

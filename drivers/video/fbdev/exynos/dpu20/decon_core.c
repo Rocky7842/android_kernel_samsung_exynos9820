@@ -1103,9 +1103,26 @@ int decon_update_pwr_state(struct decon_device *decon, u32 mode)
 	}
 
 	mutex_lock(&decon->pwr_state_lock);
+#ifdef CONFIG_EXYNOS_COMMON_PANEL
+	if (decon->doze_hiber.enabled) {
+		mutex_lock(&decon->doze_hiber.lock);
+		WRITE_ONCE(decon->doze_hiber.auto_suspend, false);
+		cancel_delayed_work(&decon->doze_hiber.idle_work);
+		mutex_unlock(&decon->doze_hiber.lock);
+	}
+#endif
 	if (decon_pwr_state[mode].state == decon->state) {
 		decon_warn("decon-%d already %s state\n",
 				decon->id, decon_state_names[decon->state]);
+#ifdef CONFIG_EXYNOS_COMMON_PANEL
+		if (mode == DISP_PWR_DOZE && decon->doze_hiber.enabled) {
+			mutex_lock(&decon->doze_hiber.lock);
+			WRITE_ONCE(decon->doze_hiber.auto_suspend, true);
+			mutex_unlock(&decon->doze_hiber.lock);
+			mod_delayed_work(system_wq, &decon->doze_hiber.idle_work,
+					msecs_to_jiffies(DECON_DOZE_IDLE_DELAY_MS));
+		}
+#endif
 		goto out;
 	}
 
@@ -1168,6 +1185,15 @@ int decon_update_pwr_state(struct decon_device *decon, u32 mode)
 		decon->doze_hiber.doze_suspend_timestamp = ktime_get();
 		wake_up_interruptible_all(&decon->doze_hiber.doze_suspend_wait);
 	}
+#ifdef CONFIG_EXYNOS_COMMON_PANEL
+	if (mode == DISP_PWR_DOZE && decon->doze_hiber.enabled) {
+		mutex_lock(&decon->doze_hiber.lock);
+		WRITE_ONCE(decon->doze_hiber.auto_suspend, true);
+		mutex_unlock(&decon->doze_hiber.lock);
+		mod_delayed_work(system_wq, &decon->doze_hiber.idle_work,
+				msecs_to_jiffies(DECON_DOZE_IDLE_DELAY_MS));
+	}
+#endif
 
 out:
 	mutex_unlock(&decon->pwr_state_lock);
@@ -2845,6 +2871,11 @@ static void decon_update_regs_handler(struct kthread_work *work)
 					"update_regs_list", 0);
 			kfree(data);
 			atomic_dec(&decon->up.remaining_frame);
+#ifdef CONFIG_EXYNOS_COMMON_PANEL
+			if (unlikely(READ_ONCE(decon->doze_hiber.auto_suspend)))
+				mod_delayed_work(system_wq, &decon->doze_hiber.idle_work,
+						msecs_to_jiffies(DECON_DOZE_IDLE_DELAY_MS));
+#endif
 		}
 	}
 }
@@ -2974,15 +3005,69 @@ config_err:
 	return ret;
 }
 
+#ifdef CONFIG_EXYNOS_COMMON_PANEL
+static bool decon_doze_auto_suspend_lock(struct decon_device *decon)
+{
+	bool blocked = false;
+	int ret;
+
+	if (likely(!READ_ONCE(decon->doze_hiber.auto_suspend)))
+		return false;
+
+	mutex_lock(&decon->pwr_state_lock);
+	mutex_lock(&decon->doze_hiber.lock);
+	if (decon->doze_hiber.auto_suspend) {
+		cancel_delayed_work(&decon->doze_hiber.idle_work);
+		atomic_inc(&decon->doze_hiber.block_cnt);
+		blocked = true;
+		if (decon->state == DECON_STATE_DOZE_SUSPEND ||
+				decon->state == DECON_STATE_DOZE_WAKE) {
+			ret = decon_doze(decon);
+			if (ret < 0)
+				decon_err("decon-%d failed to wake from auto doze suspend (%d)\n",
+						decon->id, ret);
+		}
+	}
+	mutex_unlock(&decon->doze_hiber.lock);
+	mutex_unlock(&decon->pwr_state_lock);
+
+	return blocked;
+}
+
+static void decon_doze_auto_suspend_unlock(struct decon_device *decon,
+		bool blocked)
+{
+	if (likely(!blocked))
+		return;
+
+	atomic_dec(&decon->doze_hiber.block_cnt);
+	if (READ_ONCE(decon->doze_hiber.auto_suspend))
+		mod_delayed_work(system_wq, &decon->doze_hiber.idle_work,
+				msecs_to_jiffies(DECON_DOZE_IDLE_DELAY_MS));
+}
+#else
+static inline bool decon_doze_auto_suspend_lock(struct decon_device *decon)
+{
+	return false;
+}
+
+static inline void decon_doze_auto_suspend_unlock(struct decon_device *decon,
+		bool blocked)
+{
+}
+#endif
+
 static int decon_set_win_config(struct decon_device *decon,
 		struct decon_win_config_data *win_data)
 {
 	int num_of_window = 0;
 	struct decon_reg_data *regs;
 	struct sync_file *sync_file;
+	bool doze_blocked;
 	int i, j, ret = 0;
 	decon_dbg("%s +\n", __func__);
 
+	doze_blocked = decon_doze_auto_suspend_lock(decon);
 	mutex_lock(&decon->lock);
 
 	if (IS_DECON_OFF_STATE(decon) ||
@@ -3097,6 +3182,7 @@ static int decon_set_win_config(struct decon_device *decon,
 		fd_install(win_data->retire_fence, sync_file->file);
 
 	mutex_unlock(&decon->lock);
+	decon_doze_auto_suspend_unlock(decon, doze_blocked);
 	decon_systrace(decon, 'C', "decon_win_config", 0);
 
 	decon_dbg("%s -\n", __func__);
@@ -3126,6 +3212,7 @@ err_prepare:
 	kfree(regs);
 err:
 	mutex_unlock(&decon->lock);
+	decon_doze_auto_suspend_unlock(decon, doze_blocked);
 	return ret;
 }
 

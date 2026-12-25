@@ -1720,6 +1720,35 @@ static int decon_doze_wake_thread(void *data)
 	return 0;
 }
 
+static void decon_doze_idle_work_fn(struct work_struct *work)
+{
+	struct decon_doze_hiber *doze_hiber =
+		container_of(to_delayed_work(work), struct decon_doze_hiber, idle_work);
+	struct decon_device *decon =
+		container_of(doze_hiber, struct decon_device, doze_hiber);
+	int ret;
+
+	mutex_lock(&decon->pwr_state_lock);
+	mutex_lock(&decon->doze_hiber.lock);
+
+	if (decon->doze_hiber.auto_suspend &&
+			decon->state == DECON_STATE_DOZE) {
+		if (atomic_read(&decon->doze_hiber.block_cnt) <= 0 &&
+				atomic_read(&decon->up.remaining_frame) == 0) {
+			ret = decon_doze_suspend(decon);
+			if (ret < 0)
+				decon_warn("%s: failed to auto doze suspend (%d)\n",
+						__func__, ret);
+		} else {
+			mod_delayed_work(system_wq, &decon->doze_hiber.idle_work,
+					msecs_to_jiffies(DECON_DOZE_IDLE_DELAY_MS));
+		}
+	}
+
+	mutex_unlock(&decon->doze_hiber.lock);
+	mutex_unlock(&decon->pwr_state_lock);
+}
+
 int decon_register_doze_hiber_work(struct decon_device *decon)
 {
 	struct sched_param param;
@@ -1727,6 +1756,7 @@ int decon_register_doze_hiber_work(struct decon_device *decon)
 	mutex_init(&decon->doze_hiber.lock);
 
 	decon->doze_hiber.enabled = false;
+	decon->doze_hiber.auto_suspend = false;
 
 	if (decon->dt.out_type != DECON_OUT_DSI) {
 		decon_info("doze_hiber thread is only needed for DSI path\n");
@@ -1735,6 +1765,7 @@ int decon_register_doze_hiber_work(struct decon_device *decon)
 
 	atomic_set(&decon->doze_hiber.trig_cnt, 0);
 	atomic_set(&decon->doze_hiber.block_cnt, 0);
+	INIT_DELAYED_WORK(&decon->doze_hiber.idle_work, decon_doze_idle_work_fn);
 
 	/* enter doze suspend thread */
 	decon->doze_hiber.doze_suspend_thread = kthread_run(decon_doze_suspend_thread,
@@ -1765,6 +1796,10 @@ int decon_register_doze_hiber_work(struct decon_device *decon)
 
 void decon_destroy_doze_hiber_thread(struct decon_device *decon)
 {
+	if (decon->doze_hiber.enabled) {
+		WRITE_ONCE(decon->doze_hiber.auto_suspend, false);
+		cancel_delayed_work_sync(&decon->doze_hiber.idle_work);
+	}
 	if (decon->doze_hiber.doze_suspend_thread)
 		kthread_stop(decon->doze_hiber.doze_suspend_thread);
 	if (decon->doze_hiber.doze_wake_thread)
