@@ -1406,7 +1406,7 @@ int panel_probe(struct panel_device *panel)
 
 	mutex_lock(&panel->op_lock);
 	panel_data->props.temperature = NORMAL_TEMPERATURE;
-	panel_data->props.alpm_mode = ALPM_OFF;
+	panel_data->props.alpm_mode = HLPM_LOW_BR;	/* default full color mode */
 	panel_data->props.cur_alpm_mode = ALPM_OFF;
 	panel_data->props.lpm_opr = 250;		/* default LPM OPR 2.5 */
 	panel_data->props.cur_lpm_opr = 250;	/* default LPM OPR 2.5 */
