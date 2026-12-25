@@ -39,6 +39,7 @@
 #include <linux/of_address.h>
 #include <linux/debugfs.h>
 #include <linux/pinctrl/consumer.h>
+#include <linux/panel_notify.h>
 #include <video/mipi_display.h>
 #include <media/v4l2-subdev.h>
 #if defined(CONFIG_CAL_IF)
@@ -1096,6 +1097,7 @@ struct disp_pwr_state decon_pwr_state[] = {
 int decon_update_pwr_state(struct decon_device *decon, u32 mode)
 {
 	int ret = 0;
+	bool notify_state_change = false;
 
 	if (mode >= DISP_PWR_MAX) {
 		decon_err("DECON:ERR:%s:invalid mode : %d\n", __func__, mode);
@@ -1180,6 +1182,7 @@ int decon_update_pwr_state(struct decon_device *decon, u32 mode)
 				__func__, mode);
 		goto out;
 	}
+	notify_state_change = true;
 
 	if (mode == DISP_PWR_DOZE_SUSPEND) {
 		decon->doze_hiber.doze_suspend_timestamp = ktime_get();
@@ -1197,6 +1200,25 @@ int decon_update_pwr_state(struct decon_device *decon, u32 mode)
 
 out:
 	mutex_unlock(&decon->pwr_state_lock);
+
+	if (notify_state_change && decon->id == 0) {
+		struct panel_state_event_data evt_data;
+
+		switch (mode) {
+		case DISP_PWR_NORMAL:
+			evt_data.state = PANEL_STATE_EVENT_ON;
+			break;
+		case DISP_PWR_DOZE:
+		case DISP_PWR_DOZE_SUSPEND:
+			evt_data.state = PANEL_STATE_EVENT_DOZE;
+			break;
+		case DISP_PWR_OFF:
+		default:
+			evt_data.state = PANEL_STATE_EVENT_OFF;
+			break;
+		}
+		panel_notifier_call_chain(PANEL_EVENT_STATE_CHANGED, &evt_data);
+	}
 
 	return ret;
 }

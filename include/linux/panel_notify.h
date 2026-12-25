@@ -17,6 +17,17 @@
 enum panel_notifier_event_t {
 	PANEL_EVENT_LCD_CHANGED,
 	PANEL_EVENT_BL_CHANGED,
+	PANEL_EVENT_STATE_CHANGED,
+};
+
+enum panel_notifier_state_t {
+	PANEL_STATE_EVENT_OFF,
+	PANEL_STATE_EVENT_ON,
+	PANEL_STATE_EVENT_DOZE,
+};
+
+struct panel_state_event_data {
+	enum panel_notifier_state_t state;
 };
 
 struct panel_bl_event_data {
