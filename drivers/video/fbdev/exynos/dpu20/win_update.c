@@ -387,6 +387,11 @@ void dpu_set_mres_config(struct decon_device *decon, struct decon_reg_data *regs
 		return;
 	}
 
+	if (!dsim->panel_ops || !dsim->panel_ops->mres) {
+		DPU_DEBUG_MRES("panel doesn't support mres ops\n");
+		return;
+	}
+
 	/*
 	 * Before LCD resolution is changed, previous frame data must be
 	 * finished to transfer.
