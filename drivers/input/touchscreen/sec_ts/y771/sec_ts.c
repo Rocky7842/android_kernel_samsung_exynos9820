@@ -2113,6 +2113,11 @@ static void sec_ts_set_input_prop_proximity(struct sec_ts_data *ts, struct input
 	input_set_drvdata(dev, ts);
 }
 
+#if defined(CONFIG_PANEL_NOTIFY) && defined(USE_OPEN_CLOSE)
+static int sec_ts_panel_notifier_callback(struct notifier_block *self,
+		unsigned long event, void *data);
+#endif
+
 static int sec_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	struct sec_ts_data *ts;
@@ -2435,6 +2440,12 @@ static int sec_ts_probe(struct i2c_client *client, const struct i2c_device_id *i
 	ts->psy = power_supply_get_by_name("battery");
 	if (!ts->psy)
 		input_err(true, &ts->client->dev, "%s: Cannot find power supply\n", __func__);
+
+#if defined(CONFIG_PANEL_NOTIFY) && defined(USE_OPEN_CLOSE)
+	ts->panel_notif.notifier_call = sec_ts_panel_notifier_callback;
+	if (panel_notifier_register(&ts->panel_notif))
+		input_err(true, &ts->client->dev, "%s: failed to register panel notifier\n", __func__);
+#endif
 
 	ts->probe_done = true;
 
@@ -2795,9 +2806,9 @@ retry_pmode:
 	sec_ts_locked_release_all_finger(ts);
 
 	if (device_may_wakeup(&ts->client->dev)) {
-		if (mode)
+		if (mode && ts->power_status != SEC_TS_STATE_LPM)
 			enable_irq_wake(ts->client->irq);
-		else
+		else if (!mode && ts->power_status == SEC_TS_STATE_LPM)
 			disable_irq_wake(ts->client->irq);
 	}
 
@@ -2824,6 +2835,12 @@ static int sec_ts_input_open(struct input_dev *dev)
 	}
 
 	mutex_lock(&ts->modechange);
+
+	if (ts->input_closed) {
+		input_info(true, &ts->client->dev, "%s: already closed\n", __func__);
+		mutex_unlock(&ts->modechange);
+		return;
+	}
 
 	ts->input_closed = false;
 	ts->prox_power_off = 0;
@@ -2906,6 +2923,11 @@ static int sec_ts_remove(struct i2c_client *client)
 	input_info(true, &ts->client->dev, "%s\n", __func__);
 
 	shutdown_is_on_going_tsp = true;
+
+#if defined(CONFIG_PANEL_NOTIFY) && defined(USE_OPEN_CLOSE)
+	panel_notifier_unregister(&ts->panel_notif);
+#endif
+
 	sec_ts_ioctl_remove(ts);
 
 	disable_irq_nosync(ts->client->irq);
@@ -3086,6 +3108,32 @@ static int sec_ts_pm_resume(struct device *dev)
 	struct sec_ts_data *ts = dev_get_drvdata(dev);
 
 	complete_all(&ts->resume_done);
+
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_PANEL_NOTIFY) && defined(USE_OPEN_CLOSE)
+static int sec_ts_panel_notifier_callback(struct notifier_block *self,
+		unsigned long event, void *data)
+{
+	struct sec_ts_data *ts = container_of(self, struct sec_ts_data, panel_notif);
+	struct panel_state_event_data *evdata = data;
+
+	if (event != PANEL_EVENT_STATE_CHANGED || !evdata || !ts->input_dev)
+		return 0;
+
+	switch (evdata->state) {
+	case PANEL_STATE_EVENT_ON:
+		sec_ts_input_open(ts->input_dev);
+		break;
+	case PANEL_STATE_EVENT_DOZE:
+	case PANEL_STATE_EVENT_OFF:
+		sec_ts_input_close(ts->input_dev);
+		break;
+	default:
+		break;
+	}
 
 	return 0;
 }
