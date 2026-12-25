@@ -3723,6 +3723,10 @@ static int decon_ioctl(struct fb_info *info, unsigned int cmd,
 
 		if (dm_info.index < mres_info->mres_number) {
 			if (!IS_DECON_OFF_STATE(decon)) {
+				if ((decon->lcd_info->xres == mres_info->res_info[dm_info.index].width) &&
+				    (decon->lcd_info->yres == mres_info->res_info[dm_info.index].height))
+					break;
+
 				memset(&decon_regs, 0, sizeof(struct decon_reg_data));
 				decon_regs.mres_update = true;
 				decon_regs.lcd_width = mres_info->res_info[dm_info.index].width;
