@@ -39,6 +39,9 @@
 #include <linux/wakelock.h>
 #include <linux/workqueue.h>
 #include <linux/power_supply.h>
+#ifdef CONFIG_PANEL_NOTIFY
+#include <linux/panel_notify.h>
+#endif
 
 #if defined(CONFIG_TRUSTONIC_TRUSTED_UI_QC)
 #include <linux/input/tui_hal_ts.h>
@@ -810,6 +813,10 @@ struct sec_ts_data {
 	int (*sec_ts_i2c_read_bulk)(struct sec_ts_data *ts, u8 *data, int len);
 	int (*sec_ts_read_sponge)(struct sec_ts_data *ts, u8 *data, int len);
 	int (*sec_ts_write_sponge)(struct sec_ts_data *ts, u8 *data, int len);
+
+#ifdef CONFIG_PANEL_NOTIFY
+	struct notifier_block panel_notif;
+#endif
 };
 
 struct sec_ts_plat_data {
