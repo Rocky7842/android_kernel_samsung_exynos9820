@@ -373,13 +373,23 @@ static void mfc_enc_stop_streaming(struct vb2_queue *q)
 			mfc_set_bit(ctx->num, &dev->work_bits);
 
 			while (ctx->state != MFCINST_FINISHED) {
+				int cmd = (ctx->state == MFCINST_ABORT_INST) ?
+					MFC_REG_R2H_CMD_NAL_ABORT_RET :
+					MFC_REG_R2H_CMD_FRAME_DONE_RET;
+
 				ret = mfc_just_run(dev, ctx->num);
 				if (ret) {
 					mfc_err_ctx("Failed to run MFC\n");
 					break;
 				}
-				if (mfc_wait_for_done_ctx(ctx, MFC_REG_R2H_CMD_FRAME_DONE_RET)) {
-					mfc_err_ctx("Waiting for LAST_SEQ timed out\n");
+				if (mfc_wait_for_done_ctx(ctx, cmd)) {
+					mfc_err_ctx("Waiting for %s timed out\n",
+						(cmd == MFC_REG_R2H_CMD_NAL_ABORT_RET) ?
+						"NAL_ABORT" : "LAST_SEQ");
+					break;
+				}
+				if (cmd == MFC_REG_R2H_CMD_NAL_ABORT_RET) {
+					mfc_change_state(ctx, MFCINST_FINISHED);
 					break;
 				}
 			}
